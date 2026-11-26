@@ -1,6 +1,6 @@
 extends Node3D
 
-var webxr_interface : XRInterface
+var webxr_interface
 
 func _ready() -> void:
 	$CanvasLayer.visible = false
@@ -23,38 +23,37 @@ func _ready() -> void:
 
 		webxr_interface.is_session_supported("immersive-vr")
 
-	if has_node("XROrigin3D/LeftController"):
-		$XROrigin3D/LeftController.button_pressed.connect(self._on_left_controller_button_pressed)
-		$XROrigin3D/LeftController.button_released.connect(self._on_left_controller_button_released)
+	$XROrigin3D/LeftController.button_pressed.connect(self._on_left_controller_button_pressed)
+	$XROrigin3D/LeftController.button_released.connect(self._on_left_controller_button_released)
 
 func _webxr_session_supported(session_mode: String, supported: bool) -> void:
 	if session_mode == 'immersive-vr':
 		if supported:
 			$CanvasLayer.visible = true
 		else:
-			OS.alert("Twoja przeglądarka nie obsługuje VR")
+			OS.alert("Your browser doesn't support VR")
 
 func _on_button_pressed() -> void:
 	webxr_interface.session_mode = 'immersive-vr'
 	webxr_interface.requested_reference_space_types = 'bounded-floor, local-floor, local'
-	webxr_interface.required_features = 'local-floor'
-	webxr_interface.optional_features = 'bounded-floor'
+	webxr_interface.required_features = ''
+	webxr_interface.optional_features = 'local-floor, bounded-floor'
 
 	if not webxr_interface.initialize():
-		OS.alert("Nie udało się zainicjalizować WebXR")
+		OS.alert("Failed to initialize WebXR")
 		return
 
 func _webxr_session_started() -> void:
 	$CanvasLayer.visible = false
 	get_viewport().use_xr = true
-	print("Reference space type: " + str(webxr_interface.reference_space_type))
+	print("Reference space type: " + webxr_interface.reference_space_type)
 
 func _webxr_session_ended() -> void:
 	$CanvasLayer.visible = true
 	get_viewport().use_xr = false
 
 func _webxr_session_failed(message: String) -> void:
-	OS.alert("Błąd WebXR: " + message)
+	OS.alert("Failed to initialize: " + message)
 
 func _on_left_controller_button_pressed(button: String) -> void:
 	print("Button pressed: " + button)
@@ -63,18 +62,15 @@ func _on_left_controller_button_released(button: String) -> void:
 	print("Button release: " + button)
 
 func _process(_delta: float) -> void:
-	if has_node("XROrigin3D/LeftController"):
-		var thumbstick_vector: Vector2 = $XROrigin3D/LeftController.get_vector2("thumbstick")
-		if thumbstick_vector != Vector2.ZERO:
-			print("Left thumbstick position: " + str(thumbstick_vector))
+	var thumbstick_vector: Vector2 = $XROrigin3D/LeftController.get_vector2("thumbstick")
+	if thumbstick_vector != Vector2.ZERO:
+		print("Left thumbstick position: " + str(thumbstick_vector))
 
 func _webxr_on_select(input_source_id: int) -> void:
 	print("Select: " + str(input_source_id))
 	var tracker: XRPositionalTracker = webxr_interface.get_input_source_tracker(input_source_id)
-	if tracker:
-		var pose = tracker.get_pose('default')
-		if pose:
-			print(pose.transform.origin)
+	var xform = tracker.get_pose('default').transform
+	print(xform.origin)
 
 func _webxr_on_select_start(input_source_id: int) -> void:
 	print("Select Start: " + str(input_source_id))
