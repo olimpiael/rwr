@@ -5,6 +5,7 @@ extends Node3D
 @export var deadzone: float = 0.25
 @export var gravity: float = 9.8
 @export var respawn_y_limit: float = -15.0
+@export var throw_multiplier: float = 1.4
 
 var webxr_interface
 var can_snap_turn: bool = true
@@ -12,19 +13,44 @@ var is_aiming_teleport: bool = false
 var vertical_velocity: float = 0.0
 var spawn_position: Vector3
 
+# Zmienne do kręgli i chwytania kuli
+var held_ball: RigidBody3D = null
+var holding_controller: XRController3D = null
+var last_controller_pos: Vector3 = Vector3.ZERO
+var controller_velocity: Vector3 = Vector3.ZERO
+var initial_transforms: Dictionary = {}
+
 @onready var xr_origin: XROrigin3D = $XROrigin3D
 @onready var xr_camera: XRCamera3D = $XROrigin3D/XRCamera3D
 @onready var left_controller: XRController3D = $XROrigin3D/LeftController
 @onready var right_controller: XRController3D = $XROrigin3D/RightController
+@onready var left_grab_area: Area3D = $XROrigin3D/LeftController/GrabArea
+@onready var right_grab_area: Area3D = $XROrigin3D/RightController/GrabArea
 @onready var teleport_ray: RayCast3D = $XROrigin3D/RightController/RayCast3D
 @onready var teleport_marker: MeshInstance3D = $TeleportMarker
 @onready var floor_ray: RayCast3D = $XROrigin3D/FloorRay
+@onready var bowling_set: Node3D = $Level/BowlingSet
+@onready var reset_button: Area3D = $Level/BowlingSet/ResetButton
 
 func _ready() -> void:
 	$CanvasLayer.visible = false
 	$CanvasLayer/Button.pressed.connect(self._on_button_pressed)
 	teleport_marker.visible = false
 	spawn_position = xr_origin.global_position
+
+	# Zapisz początkowe położenie kuli i wszystkich kręgli do późniejszego resetu
+	for child in bowling_set.get_children():
+		if child is RigidBody3D:
+			initial_transforms[child] = child.global_transform
+
+	# Podłącz sygnały chwytania (grip) dla obu kontrolerów
+	left_controller.button_pressed.connect(func(btn): _on_controller_button_pressed(left_controller, left_grab_area, btn))
+	left_controller.button_released.connect(func(btn): _on_controller_button_released(left_controller, btn))
+	right_controller.button_pressed.connect(func(btn): _on_controller_button_pressed(right_controller, right_grab_area, btn))
+	right_controller.button_released.connect(func(btn): _on_controller_button_released(right_controller, btn))
+
+	# Podłącz dotknięcie przycisku resetu przez dłoń (GrabArea)
+	reset_button.area_entered.connect(_on_reset_button_touched)
 
 	webxr_interface = XRServer.find_interface("WebXR")
 	if webxr_interface:
@@ -70,6 +96,53 @@ func _process(delta: float) -> void:
 	_handle_snap_turn()
 	_handle_teleportation()
 	_handle_gravity(delta)
+	_update_held_ball(delta)
+
+# Chwytanie kuli przyciskiem grip (squeeze)
+func _on_controller_button_pressed(controller: XRController3D, grab_area: Area3D, button: String) -> void:
+	if button == "grip_click" or button == "grip":
+		if held_ball != null:
+			return
+		for body in grab_area.get_overlapping_bodies():
+			if body is RigidBody3D and body.name == "BowlingBall":
+				held_ball = body
+				holding_controller = controller
+				held_ball.freeze = true
+				last_controller_pos = controller.global_position
+				controller_velocity = Vector3.ZERO
+				break
+
+# Wypuszczenie kuli i nadanie jej pędu rzutu
+func _on_controller_button_released(controller: XRController3D, button: String) -> void:
+	if (button == "grip_click" or button == "grip") and controller == holding_controller and held_ball != null:
+		held_ball.freeze = false
+		held_ball.linear_velocity = controller_velocity * throw_multiplier
+		held_ball = null
+		holding_controller = null
+
+# Aktualizacja pozycji trzymanej kuli i obliczanie prędkości ręki
+func _update_held_ball(delta: float) -> void:
+	if held_ball != null and holding_controller != null:
+		var current_pos: Vector3 = holding_controller.global_position
+		if delta > 0.0:
+			controller_velocity = (current_pos - last_controller_pos) / delta
+		last_controller_pos = current_pos
+		held_ball.global_position = current_pos
+
+# Resetowanie kręgli i kuli po dotknięciu czerwonego przycisku
+func _on_reset_button_touched(area: Area3D) -> void:
+	if area == left_grab_area or area == right_grab_area:
+		if held_ball != null:
+			held_ball.freeze = false
+			held_ball = null
+			holding_controller = null
+
+		for body in initial_transforms.keys():
+			body.freeze = true
+			body.linear_velocity = Vector3.ZERO
+			body.angular_velocity = Vector3.ZERO
+			body.global_transform = initial_transforms[body]
+			body.freeze = false
 
 # Ruch płynny (Lewy joystick) - kierunek patrzenia, tylko płaszczyzna XZ, stała prędkość
 func _handle_smooth_locomotion(delta: float) -> void:
