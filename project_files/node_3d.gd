@@ -35,9 +35,9 @@ func _webxr_session_supported(session_mode: String, supported: bool) -> void:
 
 func _on_button_pressed() -> void:
 	webxr_interface.session_mode = 'immersive-vr'
-	webxr_interface.requested_reference_space_types = 'bounded-floor, local-floor, local'
+	webxr_interface.requested_reference_space_types = 'local-floor, local'
 	webxr_interface.required_features = ''
-	webxr_interface.optional_features = 'local-floor, bounded-floor'
+	webxr_interface.optional_features = 'local-floor, hand-tracking'
 
 	if not webxr_interface.initialize():
 		OS.alert("Failed to initialize WebXR")

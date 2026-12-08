@@ -90,7 +90,6 @@ transform = Transform3D(-0.6705329, 0.034544338, -0.7410751, 0, 0.99891543, 0.04
 mesh = SubResource("BoxMesh_8emao")
 
 [node name="RightController" type="XRController3D" parent="XROrigin3D" unique_id=1420036977]
-visible = false
 tracker = &"right_hand"
 
 [node name="HandRightRoot" type="Node3D" parent="XROrigin3D/RightController" unique_id=1094260762]
