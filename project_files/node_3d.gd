@@ -1,10 +1,24 @@
 extends Node3D
 
+@export var move_speed: float = 3.0
+@export var snap_angle_deg: float = 45.0
+@export var deadzone: float = 0.25
+
 var webxr_interface
+var can_snap_turn: bool = true
+var is_aiming_teleport: bool = false
+
+@onready var xr_origin: XROrigin3D = $XROrigin3D
+@onready var xr_camera: XRCamera3D = $XROrigin3D/XRCamera3D
+@onready var left_controller: XRController3D = $XROrigin3D/LeftController
+@onready var right_controller: XRController3D = $XROrigin3D/RightController
+@onready var teleport_ray: RayCast3D = $XROrigin3D/RightController/RayCast3D
+@onready var teleport_marker: MeshInstance3D = $TeleportMarker
 
 func _ready() -> void:
 	$CanvasLayer.visible = false
 	$CanvasLayer/Button.pressed.connect(self._on_button_pressed)
+	teleport_marker.visible = false
 
 	webxr_interface = XRServer.find_interface("WebXR")
 	if webxr_interface:
@@ -12,19 +26,7 @@ func _ready() -> void:
 		webxr_interface.session_started.connect(self._webxr_session_started)
 		webxr_interface.session_ended.connect(self._webxr_session_ended)
 		webxr_interface.session_failed.connect(self._webxr_session_failed)
-
-		webxr_interface.select.connect(self._webxr_on_select)
-		webxr_interface.selectstart.connect(self._webxr_on_select_start)
-		webxr_interface.selectend.connect(self._webxr_on_select_end)
-
-		webxr_interface.squeeze.connect(self._webxr_on_squeeze)
-		webxr_interface.squeezestart.connect(self._webxr_on_squeeze_start)
-		webxr_interface.squeezeend.connect(self._webxr_on_squeeze_end)
-
 		webxr_interface.is_session_supported("immersive-vr")
-
-	$XROrigin3D/LeftController.button_pressed.connect(self._on_left_controller_button_pressed)
-	$XROrigin3D/LeftController.button_released.connect(self._on_left_controller_button_released)
 
 func _webxr_session_supported(session_mode: String, supported: bool) -> void:
 	if session_mode == 'immersive-vr':
@@ -46,7 +48,6 @@ func _on_button_pressed() -> void:
 func _webxr_session_started() -> void:
 	$CanvasLayer.visible = false
 	get_viewport().use_xr = true
-	print("Reference space type: " + webxr_interface.reference_space_type)
 
 func _webxr_session_ended() -> void:
 	$CanvasLayer.visible = true
@@ -55,34 +56,77 @@ func _webxr_session_ended() -> void:
 func _webxr_session_failed(message: String) -> void:
 	OS.alert("Failed to initialize: " + message)
 
-func _on_left_controller_button_pressed(button: String) -> void:
-	print("Button pressed: " + button)
+func _process(delta: float) -> void:
+	if not get_viewport().use_xr:
+		return
 
-func _on_left_controller_button_released(button: String) -> void:
-	print("Button release: " + button)
+	_handle_smooth_locomotion(delta)
+	_handle_snap_turn()
+	_handle_teleportation()
 
-func _process(_delta: float) -> void:
-	var thumbstick_vector: Vector2 = $XROrigin3D/LeftController.get_vector2("thumbstick")
-	if thumbstick_vector != Vector2.ZERO:
-		print("Left thumbstick position: " + str(thumbstick_vector))
+# 2. Ruch płynny (Lewy joystick) - kierunek patrzenia, tylko płaszczyzna XZ, stała prędkość
+func _handle_smooth_locomotion(delta: float) -> void:
+	var left_stick: Vector2 = left_controller.get_vector2("thumbstick")
+	if left_stick.length() < deadzone:
+		return
 
-func _webxr_on_select(input_source_id: int) -> void:
-	print("Select: " + str(input_source_id))
-	var tracker: XRPositionalTracker = webxr_interface.get_input_source_tracker(input_source_id)
-	var xform = tracker.get_pose('default').transform
-	print(xform.origin)
+	# Kierunek przód i prawo kamery z wyzerowaną osią Y (brak wznoszenia przy patrzeniu w górę/dół)
+	var cam_forward: Vector3 = -xr_camera.global_transform.basis.z
+	cam_forward.y = 0.0
+	cam_forward = cam_forward.normalized()
 
-func _webxr_on_select_start(input_source_id: int) -> void:
-	print("Select Start: " + str(input_source_id))
+	var cam_right: Vector3 = xr_camera.global_transform.basis.x
+	cam_right.y = 0.0
+	cam_right = cam_right.normalized()
 
-func _webxr_on_select_end(input_source_id: int) -> void:
-	print("Select End: " + str(input_source_id))
+	# Normalizacja wektora ruchu zapewnia stałą prędkość niezależnie od kąta wychylenia i patrzenia
+	var move_dir: Vector3 = (cam_forward * left_stick.y + cam_right * left_stick.x).normalized()
+	xr_origin.global_position += move_dir * move_speed * delta
 
-func _webxr_on_squeeze(input_source_id: int) -> void:
-	print("Squeeze: " + str(input_source_id))
+# 3. Obrót skokowy (Prawy joystick lewo/prawo) - natychmiastowy obrót o 45 st. z blokadą
+func _handle_snap_turn() -> void:
+	var right_stick: Vector2 = right_controller.get_vector2("thumbstick")
 
-func _webxr_on_squeeze_start(input_source_id: int) -> void:
-	print("Squeeze Start: " + str(input_source_id))
+	if abs(right_stick.x) > 0.7:
+		if can_snap_turn:
+			var turn_dir: float = -sign(right_stick.x)
+			_rotate_around_head(deg_to_rad(snap_angle_deg * turn_dir))
+			can_snap_turn = false
+	elif abs(right_stick.x) < 0.3:
+		# Odblokowanie dopiero po puszczeniu gałki do pozycji neutralnej
+		can_snap_turn = true
 
-func _webxr_on_squeeze_end(input_source_id: int) -> void:
-	print("Squeeze End: " + str(input_source_id))
+func _rotate_around_head(angle_rad: float) -> void:
+	var head_pos_before: Vector3 = xr_camera.global_position
+	xr_origin.rotate_y(angle_rad)
+	var head_pos_after: Vector3 = xr_camera.global_position
+	# Korekta pozycji, aby obrót odbywał się wokół głowy gracza, a nie środka pokoju
+	xr_origin.global_position += (head_pos_before - head_pos_after)
+
+# 4. Teleportacja (Prawy joystick w przód -> celowanie, puszczenie -> skok z offsetem głowy)
+func _handle_teleportation() -> void:
+	var right_stick: Vector2 = right_controller.get_vector2("thumbstick")
+
+	# Wychylenie prawej gałki w przód (w Godocie oś Y thumbsticka w przód to wartości dodatnie > 0.6)
+	if right_stick.y > 0.6:
+		is_aiming_teleport = true
+		teleport_ray.force_raycast_update()
+
+		if teleport_ray.is_colliding():
+			var hit_point: Vector3 = teleport_ray.get_collision_point()
+			teleport_marker.global_position = hit_point + Vector3(0.0, 0.01, 0.0)
+			teleport_marker.visible = true
+		else:
+			teleport_marker.visible = false
+	else:
+		# Wykonaj teleportację w momencie puszczenia wychylonej wcześniej gałki
+		if is_aiming_teleport:
+			if teleport_marker.visible:
+				var target_point: Vector3 = teleport_marker.global_position
+				# Oblicz poziome przesunięcie głowy względem XROrigin3D (head offset)
+				var head_offset: Vector3 = xr_camera.global_position - xr_origin.global_position
+				head_offset.y = 0.0
+				xr_origin.global_position = target_point - head_offset
+
+			teleport_marker.visible = false
+			is_aiming_teleport = false
